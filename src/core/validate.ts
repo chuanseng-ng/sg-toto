@@ -1,5 +1,6 @@
 import {
   FIRST_49_DRAW,
+  FORMAT_CHANGE_DATE,
   MAX_NUMBER,
   MIN_NUMBER,
   PICK_SIZE,
@@ -19,7 +20,7 @@ function isBall(value: unknown): value is number {
   );
 }
 
-function isIsoDate(value: unknown): value is string {
+export function isIsoDate(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const time = Date.parse(`${value}T00:00:00Z`);
   // Round-trip so that dates such as 2026-02-30 are rejected.
@@ -67,6 +68,9 @@ export function validateHistory(draws: Draw[]): string[] {
     if (current.draw < FIRST_49_DRAW) {
       problems.push(`draw ${current.draw}: earlier than draw ${FIRST_49_DRAW}`);
     }
+    if (current.date < FORMAT_CHANGE_DATE) {
+      problems.push(`draw ${current.draw}: dated before ${FORMAT_CHANGE_DATE}`);
+    }
     if (prev && current.draw <= prev.draw) {
       problems.push(`draw ${current.draw}: does not come after draw ${prev.draw}`);
     }
@@ -87,13 +91,23 @@ function sameDraw(a: Draw, b: Draw): boolean {
 }
 
 export function validateUpdate(prev: Draw[], next: Draw[]): string[] {
-  const byNumber = new Map(next.map((d) => [d.draw, d]));
-  return prev.flatMap((old) => {
+  // Malformed entries are reported and left out, so the comparison cannot throw.
+  const problems: string[] = [];
+  const wellFormed = (draws: Draw[]) =>
+    draws.filter((d) => {
+      const own = validateDraw(d);
+      problems.push(...own);
+      return own.length === 0;
+    });
+  const byNumber = new Map(wellFormed(next).map((d) => [d.draw, d]));
+  for (const old of wellFormed(prev)) {
     const updated = byNumber.get(old.draw);
-    if (!updated) return [`draw ${old.draw}: removed by the update`];
-    if (!sameDraw(old, updated)) return [`draw ${old.draw}: altered by the update`];
-    return [];
-  });
+    if (!updated) problems.push(`draw ${old.draw}: removed by the update`);
+    else if (!sameDraw(old, updated)) {
+      problems.push(`draw ${old.draw}: altered by the update`);
+    }
+  }
+  return problems;
 }
 
 export function parseDrawFile(json: unknown): DrawFile {
@@ -102,9 +116,18 @@ export function parseDrawFile(json: unknown): DrawFile {
     problems.push('file is not an object');
   } else {
     if (typeof json.updatedAt !== 'string') problems.push('updatedAt must be a string');
-    if (!Number.isInteger(json.firstDraw)) problems.push('firstDraw must be an integer');
-    if (!Array.isArray(json.draws)) problems.push('draws must be a list');
-    else problems.push(...validateHistory(json.draws as Draw[]));
+    const { firstDraw, draws } = json;
+    if (!Number.isInteger(firstDraw) || (firstDraw as number) < 1) {
+      problems.push('firstDraw must be a positive integer');
+    }
+    if (!Array.isArray(draws)) problems.push('draws must be a list');
+    else {
+      problems.push(...validateHistory(draws as Draw[]));
+      const first: unknown = draws[0];
+      if (isRecord(first) && (firstDraw as number) > (first.draw as number)) {
+        problems.push('firstDraw is after the first draw in the list');
+      }
+    }
   }
   if (problems.length > 0) {
     throw new Error(`Invalid draw file: ${problems.join('; ')}`);
