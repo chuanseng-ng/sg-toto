@@ -58,6 +58,10 @@ odds. The app says so plainly and never claims otherwise.
   task or by hand, committing the data file the same way.
 - The GitHub repo is currently private with Pages off. Pages on a free plan
   needs a public repo — the owner's decision, needed before first deploy.
+- Verified: draw 2994 (6 Oct 2014) is the last 45-number draw, so the first
+  stored draw is 2995 (9 Oct 2014).
+- Verified: requesting a draw number that does not exist returns the latest
+  draw with HTTP 200. The scraper must check the returned draw number.
 - Requests need a browser-like `User-Agent`.
 - The site sends no CORS headers for third-party pages, hence the repo-held copy.
 
