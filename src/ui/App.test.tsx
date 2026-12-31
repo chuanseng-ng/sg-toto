@@ -97,7 +97,11 @@ describe('App', () => {
     expect(
       await screen.findByText('Results up to draw 4247, 28 Dec 2026'),
     ).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith(DRAWS_URL);
+    // Revalidates with the server rather than trusting the browser's own cache.
+    expect(fetchMock).toHaveBeenCalledWith(
+      DRAWS_URL,
+      expect.objectContaining({ cache: 'no-cache', signal: expect.any(AbortSignal) }),
+    );
     expect(screen.getByRole('radio', { name: 'Frequent' })).toBeEnabled();
   });
 
@@ -174,6 +178,60 @@ describe('App', () => {
     expect(await screen.findByText(LATEST)).toBeInTheDocument();
     expect(cache.open).toHaveBeenCalledWith('draws-data');
     expect(cache.put).not.toHaveBeenCalled();
+  });
+
+  /** A server that never answers: only the abort signal ends the request. */
+  function neverAnswers() {
+    const fetchMock = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  it('gives up on a download after 8 seconds and shows the cached copy', async () => {
+    const controller = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(controller.signal);
+    try {
+      const fetchMock = neverAnswers();
+      cacheHolding(file);
+      render(<App />);
+      expect(timeout).toHaveBeenCalledWith(8000);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText(LATEST)).not.toBeInTheDocument();
+
+      await act(async () => controller.abort());
+
+      expect(await screen.findByText(LATEST)).toBeInTheDocument();
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it('still times out where AbortSignal.timeout is unavailable', async () => {
+    const original = AbortSignal.timeout;
+    Object.defineProperty(AbortSignal, 'timeout', { configurable: true, value: undefined });
+    vi.useFakeTimers();
+    try {
+      const fetchMock = neverAnswers();
+      cacheHolding(file);
+      render(<App />);
+      const signal = fetchMock.mock.calls[0]?.[1]?.signal;
+
+      await act(() => vi.advanceTimersByTimeAsync(7999));
+      expect(signal?.aborted).toBe(false);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(signal?.aborted).toBe(true);
+
+      vi.useRealTimers();
+      expect(await screen.findByText(LATEST)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+      Object.defineProperty(AbortSignal, 'timeout', { configurable: true, value: original });
+    }
   });
 
   it.each([
@@ -265,6 +323,19 @@ describe('App', () => {
 
       expect(failing).toHaveBeenCalled();
       expect(screen.getByText(LATEST)).toBeInTheDocument();
+    });
+
+    it('tries again straight away after an offline start', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')));
+      cacheHolding(file);
+      render(<App />);
+      await screen.findByText(LATEST);
+
+      const again = respondWith(newer);
+      await resume(1000);
+
+      expect(again).toHaveBeenCalledTimes(1);
+      expect(await screen.findByText(NEWER)).toBeInTheDocument();
     });
 
     it('tries again at the next resume after showing a cached copy', async () => {

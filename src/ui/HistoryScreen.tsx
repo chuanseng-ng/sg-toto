@@ -12,6 +12,15 @@ const ANNOUNCE_AFTER_MS = 400;
 type Entry = { draw: Draw; date: string; dates: string[] };
 type Found = { entries: Entry[]; highlight: number | null };
 
+/** Whether `q` is in `date`; a query starting with a digit must not start partway through a number. */
+function inDate(date: string, q: string): boolean {
+  const startsWithDigit = /^\d/.test(q);
+  for (let at = date.indexOf(q); at !== -1; at = date.indexOf(q, at + 1)) {
+    if (!startsWithDigit || !/\d/.test(date.charAt(at - 1))) return true;
+  }
+  return false;
+}
+
 /**
  * Four digits are a draw number (from the first stored draw on) or part of a date such as a year;
  * one or two digits are a drawn number, so match nothing outside 1 to 49; anything else is matched
@@ -32,7 +41,7 @@ function search(entries: Entry[], query: string): Found {
       highlight: n,
     };
   }
-  return { entries: entries.filter((e) => e.dates.some((d) => d.includes(q))), highlight: null };
+  return { entries: entries.filter((e) => e.dates.some((d) => inDate(d, q))), highlight: null };
 }
 
 export function HistoryScreen({ draws }: { draws: Draw[] }): React.JSX.Element {

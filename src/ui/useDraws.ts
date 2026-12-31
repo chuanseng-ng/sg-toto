@@ -10,6 +10,15 @@ export type DrawsState =
 const CACHE_NAME = 'draws-data';
 /** An app that is resumed after this long looks for new results. */
 const REFRESH_AFTER_MS = 60 * 60 * 1000;
+/** A download slower than this gives way to the kept copy. */
+const TIMEOUT_MS = 8000;
+
+function timeoutSignal(ms: number): AbortSignal {
+  if (typeof AbortSignal.timeout === 'function') return AbortSignal.timeout(ms);
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), ms);
+  return controller.signal;
+}
 
 /** Keeps a copy so the results are available offline after a single visit. */
 async function remember(url: string, response: Response): Promise<void> {
@@ -23,7 +32,8 @@ async function remember(url: string, response: Response): Promise<void> {
 }
 
 async function download(url: string): Promise<DrawFile> {
-  const response = await fetch(url);
+  // The service worker leaves this file alone, so an answer here is the server's current one.
+  const response = await fetch(url, { cache: 'no-cache', signal: timeoutSignal(TIMEOUT_MS) });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const copy = response.clone();
   const file = parseDrawFile(await response.json());

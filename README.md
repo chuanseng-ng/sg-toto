@@ -39,8 +39,9 @@ is the starting copy; each deploy uses whichever of the two is newer.
 ## One-time setup
 
 The repository is public and `main` is its default branch. Scheduled runs and
-GitHub Pages only work from there, so **the workflows have not yet been run on
-GitHub**; the first real test is after merging.
+GitHub Pages only work from there. CI has run on the pull request, but the
+*Deploy* and *Update data* workflows can only run from `main`, so **they will not
+run until the pull request is merged**.
 
 1. **Before merging**, set Settings → Pages → Source: **GitHub Actions**.
 2. Merge the pull request. The push to `main` starts the first *Deploy* run.

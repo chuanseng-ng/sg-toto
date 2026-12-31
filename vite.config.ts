@@ -31,20 +31,11 @@ export default defineConfig({
         ],
       },
       workbox: {
-        // No json: a precached draws.json would be served ahead of NetworkFirst.
+        // No json, and no runtime caching: src/ui/useDraws.ts alone keeps the results, so it
+        // knows a kept copy from a fresh one and never keeps an invalid file.
         globPatterns: ['**/*.{js,css,html,svg,png}'],
-        runtimeCaching: [
-          {
-            urlPattern: ({ sameOrigin, url }) =>
-              sameOrigin && url.pathname.endsWith('/data/draws.json'),
-            handler: 'NetworkFirst',
-            options: {
-              // Shared with src/ui/useDraws.ts, which fills it on the first visit.
-              cacheName: 'draws-data',
-              networkTimeoutSeconds: 3,
-            },
-          },
-        ],
+        // Opening a data file in the browser must not show the app shell instead.
+        navigateFallbackDenylist: [/\/data\//],
       },
     }),
   ],

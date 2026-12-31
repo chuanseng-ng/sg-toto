@@ -175,6 +175,28 @@ describe('HistoryScreen', () => {
     );
   });
 
+  describe('with draws on the 1st, 11th and 21st of a month', () => {
+    const december: Draw[] = [
+      { draw: 4139, date: '2025-12-01', numbers: [1, 2, 3, 4, 5, 6], additional: 7 },
+      { draw: 4142, date: '2025-12-11', numbers: [1, 2, 3, 4, 5, 6], additional: 7 },
+      { draw: 4145, date: '2025-12-21', numbers: [1, 2, 3, 4, 5, 6], additional: 7 },
+    ];
+
+    it.each([
+      ['1 dec 2025', ['Draw 4139']],
+      ['11 dec 2025', ['Draw 4142']],
+      ['dec 2025', ['Draw 4145', 'Draw 4142', 'Draw 4139']],
+    ])('reads %s as a whole day number', async (q, expected) => {
+      render(<HistoryScreen draws={december} />);
+
+      await search(q);
+
+      expect(rows().map((row) => row.querySelector('.draw-title')!.textContent!.split(' · ')[0])).toEqual(
+        expected,
+      );
+    });
+  });
+
   describe('with the first stored draws', () => {
     const first: Draw[] = [
       { draw: 2995, date: '2014-10-09', numbers: [1, 2, 3, 4, 5, 6], additional: 7 },
