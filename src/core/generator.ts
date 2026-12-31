@@ -33,6 +33,7 @@ const MAX_SETS = 10;
 const MAX_ATTEMPTS = 5000;
 const LAST_LOW_NUMBER = 24;
 const ALL_NUMBERS = Array.from({ length: MAX_NUMBER }, (_, i) => i + MIN_NUMBER);
+const NO_MATCH = "Couldn't find numbers matching those options. Try loosening them.";
 
 function areDistinctTotoNumbers(numbers: number[]): boolean {
   return (
@@ -56,6 +57,35 @@ export function validateOptions(o: Options): string | null {
     return 'Numbers must be between 1 and 49.';
   }
   return null;
+}
+
+/** A set of numbers as two bit masks, 1 to 24 and 25 to 49: fast to test for containment. */
+function toMask(numbers: number[]): [number, number] {
+  let low = 0;
+  let high = 0;
+  for (const n of numbers) {
+    if (n <= LAST_LOW_NUMBER) low |= 1 << (n - 1);
+    else high |= 1 << (n - 1 - LAST_LOW_NUMBER);
+  }
+  return [low, high];
+}
+
+/** Whether a set of numbers contains all six winning numbers of any of these draws. */
+function pastWinnerCheck(draws: Draw[]): (numbers: number[]) => boolean {
+  const winners = draws.map((d) => toMask(d.numbers));
+  return (numbers) => {
+    const [low, high] = toMask(numbers);
+    return winners.some(([l, h]) => (l & low) === l && (h & high) === h);
+  };
+}
+
+/** Whether choosing k of n items can be done in at least `wanted` ways. */
+function hasAtLeastCombinations(n: number, k: number, wanted: number): boolean {
+  const smaller = Math.min(k, n - k);
+  let count = 1;
+  // Stops as soon as there are enough, so the count never grows large.
+  for (let i = 1; i <= smaller && count < wanted; i++) count = (count * (n - smaller + i)) / i;
+  return count >= wanted;
 }
 
 /** Sampling weight of each number, indexed by the number itself. */
@@ -110,22 +140,26 @@ export function generate(style: Style, options: Options, draws: Draw[], rng: Rng
   const weights = weightsFor(style, recent);
   const pool = ALL_NUMBERS.filter((n) => !include.includes(n) && !exclude.includes(n));
   const isBalanced = style === 'balanced' ? balancedRule(recent) : null;
-  const hasWon = (entry: number[]) => draws.some((d) => d.numbers.every((n) => entry.includes(n)));
+  const hasWon = avoidPastWinners ? pastWinnerCheck(draws) : () => false;
+
+  // Cases no number of attempts could satisfy.
+  if (hasWon(include) || !hasAtLeastCombinations(pool.length, size - include.length, sets)) {
+    throw new GenerationError(NO_MATCH);
+  }
 
   const entries = new Map<string, number[]>();
   for (let attempt = 0; entries.size < sets; attempt++) {
     if (attempt >= MAX_ATTEMPTS) {
-      throw new GenerationError(
-        "Couldn't find numbers matching those options. Try loosening them.",
-      );
+      throw new GenerationError(NO_MATCH);
     }
     const entry = [...include, ...sample(pool, weights, size - include.length, rng)].sort(
       (a, b) => a - b,
     );
     if (isBalanced && !isBalanced(entry)) continue;
-    if (avoidPastWinners && hasWon(entry)) continue;
-    // A repeat of an earlier set overwrites it, so the count does not grow.
-    entries.set(entry.join(','), entry);
+    // The cheap test first: a repeat of an earlier set needs no look through the history.
+    const key = entry.join(',');
+    if (entries.has(key) || hasWon(entry)) continue;
+    entries.set(key, entry);
   }
   return [...entries.values()];
 }

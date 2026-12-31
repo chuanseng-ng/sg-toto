@@ -11,12 +11,14 @@ import {
 import { MAX_NUMBER, type Draw } from '../core/types';
 import { Ball } from './Ball';
 import { STYLE_EXPLANATION, STYLE_LABEL, WINDOWS } from './labels';
-import { loadSaved, removePick, savePick } from './storage';
+import { loadSaved, removePick, savePick, wasPersisted } from './storage';
 
 const STYLES: Style[] = ['random', 'frequent', 'notSeenRecently', 'balanced'];
 const SIZES: EntrySize[] = [6, 7, 8, 9, 10, 11, 12];
 const MIN_SETS = 1;
 const MAX_SETS = 10;
+const COPY_FEEDBACK_MS = 2000;
+const NOT_PERSISTED = "Saved for this visit only — this browser isn't storing data.";
 const ALL_NUMBERS = Array.from({ length: MAX_NUMBER }, (_, i) => i + 1);
 type Choice = 'none' | 'include' | 'exclude';
 const CHOICE_TEXT: Record<Choice, string> = {
@@ -25,16 +27,23 @@ const CHOICE_TEXT: Record<Choice, string> = {
   exclude: 'excluded',
 };
 
-type Results = { style: Style; entries: number[][] };
+type Results = { style: Style; size: EntrySize; entries: number[][] };
+type Copied = { entry: number[]; ok: boolean };
+
+const sizeLabel = (size: EntrySize) => (size === 6 ? 'Ordinary' : `System ${size}`);
 
 export function GenerateScreen({ draws }: { draws: Draw[] }): React.JSX.Element {
   const [options, setOptions] = useState<Options>(DEFAULT_OPTIONS);
   const [chosenStyle, setStyle] = useState<Style>('random');
   const [results, setResults] = useState<Results | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState('');
+  // An object, so that the same message twice still counts as a new error.
+  const [error, setError] = useState<{ message: string } | null>(null);
+  const [notice, setNotice] = useState({ text: '', id: 0 });
+  const [copied, setCopied] = useState<Copied | null>(null);
   const [saved, setSaved] = useState(loadSaved);
   const resultsRef = useRef<HTMLElement>(null);
+  const alertRef = useRef<HTMLParagraphElement>(null);
+  const copyTimer = useRef<number | undefined>(undefined);
 
   const hasHistory = draws.length > 0;
   const style = hasHistory ? chosenStyle : 'random';
@@ -46,9 +55,28 @@ export function GenerateScreen({ draws }: { draws: Draw[] }): React.JSX.Element 
     if (results) resultsRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [results]);
 
+  // The alert appears below Generate, where the bottom bar can cover it.
+  useEffect(() => {
+    if (error) alertRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [error]);
+
+  useEffect(() => () => window.clearTimeout(copyTimer.current), []);
+
+  /** Replaces the status text with a new node, so that repeats are announced too. */
+  function announce(text: string) {
+    setNotice(({ id }) => ({ text, id: id + 1 }));
+  }
+
+  /** Results and messages belong to the options that produced them. */
+  function discardOutcome() {
+    setResults(null);
+    setError(null);
+    announce('');
+  }
+
   function change(patch: Partial<Options>) {
     setOptions((current) => ({ ...current, ...patch }));
-    setError(null);
+    discardOutcome();
   }
 
   function choiceFor(n: number): Choice {
@@ -65,7 +93,6 @@ export function GenerateScreen({ draws }: { draws: Draw[] }): React.JSX.Element 
   }
 
   function handleGenerate() {
-    setNotice('');
     try {
       const entries = generate(
         style,
@@ -73,23 +100,39 @@ export function GenerateScreen({ draws }: { draws: Draw[] }): React.JSX.Element 
         draws,
         cryptoRng,
       );
-      setResults({ style, entries });
+      setResults({ style, size, entries });
       setError(null);
+      announce(entries.length === 1 ? '1 set generated' : `${entries.length} sets generated`);
     } catch (e) {
       if (!(e instanceof GenerationError)) throw e;
       setResults(null);
-      setError(e.message);
+      setError({ message: e.message });
+      announce('');
     }
   }
 
   async function copy(entry: number[], set: number) {
+    let ok = true;
     try {
       if (!navigator.clipboard) throw new Error('No clipboard');
       await navigator.clipboard.writeText(entry.join(' '));
-      setNotice(`Set ${set} copied`);
     } catch {
-      setNotice(`Couldn't copy set ${set}`);
+      ok = false;
     }
+    announce(ok ? `Set ${set} copied` : `Couldn't copy set ${set}`);
+    window.clearTimeout(copyTimer.current);
+    setCopied({ entry, ok });
+    copyTimer.current = window.setTimeout(() => setCopied(null), COPY_FEEDBACK_MS);
+  }
+
+  function copyLabel(entry: number[]): string {
+    if (copied?.entry !== entry) return 'Copy';
+    return copied.ok ? 'Copied' : "Couldn't copy";
+  }
+
+  function save(entry: number[], usedStyle: Style) {
+    setSaved(savePick({ numbers: entry, style: usedStyle }));
+    if (!wasPersisted()) announce(NOT_PERSISTED);
   }
 
   const isSaved = (entry: number[]) => saved.some((p) => p.numbers.join() === entry.join());
@@ -114,7 +157,7 @@ export function GenerateScreen({ draws }: { draws: Draw[] }): React.JSX.Element 
               disabled={!hasHistory && s !== 'random'}
               onChange={() => {
                 setStyle(s);
-                setError(null);
+                discardOutcome();
               }}
             />
             <span>{STYLE_LABEL[s]}</span>
@@ -132,7 +175,7 @@ export function GenerateScreen({ draws }: { draws: Draw[] }): React.JSX.Element 
           >
             {SIZES.map((n) => (
               <option key={n} value={n}>
-                {n === 6 ? 'Ordinary' : `System ${n}`}
+                {sizeLabel(n)}
               </option>
             ))}
           </select>
@@ -234,16 +277,19 @@ export function GenerateScreen({ draws }: { draws: Draw[] }): React.JSX.Element 
       </button>
 
       {error && (
-        <p className="alert" role="alert">
-          {error}
+        <p className="alert" role="alert" ref={alertRef}>
+          {error.message}
         </p>
       )}
 
       <section className="results" ref={resultsRef} aria-label="Results">
         {results ? (
-          <ol className="rows" aria-label="Your numbers">
+          <ol className="rows" role="list" aria-label="Your numbers">
             {results.entries.map((entry, i) => (
-              <li key={entry.join()} className="row">
+              <li key={entry.join()} className="row" aria-labelledby={`set-${i + 1}-label`}>
+                <p className="row-label" id={`set-${i + 1}-label`}>
+                  Set {i + 1} · {sizeLabel(results.size)} · {STYLE_LABEL[results.style]}
+                </p>
                 <div className="balls">
                   {entry.map((n) => (
                     <Ball key={n} n={n} />
@@ -255,13 +301,13 @@ export function GenerateScreen({ draws }: { draws: Draw[] }): React.JSX.Element 
                     aria-label={`Copy set ${i + 1}`}
                     onClick={() => void copy(entry, i + 1)}
                   >
-                    Copy
+                    {copyLabel(entry)}
                   </button>
                   <button
                     type="button"
                     aria-label={`Save set ${i + 1}`}
                     disabled={isSaved(entry)}
-                    onClick={() => setSaved(savePick({ numbers: entry, style: results.style }))}
+                    onClick={() => save(entry, results.style)}
                   >
                     {isSaved(entry) ? 'Saved' : 'Save'}
                   </button>
@@ -275,6 +321,7 @@ export function GenerateScreen({ draws }: { draws: Draw[] }): React.JSX.Element 
             <div className="rows" aria-hidden="true">
               {Array.from({ length: sets }, (_, i) => (
                 <div key={i} className="row row--empty">
+                  <p className="row-label">&nbsp;</p>
                   <div className="balls">
                     {Array.from({ length: size }, (_, j) => (
                       <span key={j} className="slot" />
@@ -287,14 +334,14 @@ export function GenerateScreen({ draws }: { draws: Draw[] }): React.JSX.Element 
           )
         )}
         <p className="notice" role="status">
-          {notice}
+          <span key={notice.id}>{notice.text}</span>
         </p>
       </section>
 
       {saved.length > 0 && (
         <section className="saved">
           <h2>Saved picks</h2>
-          <ul className="rows" aria-label="Saved picks">
+          <ul className="rows" role="list" aria-label="Saved picks">
             {saved.map((pick) => (
               <li key={pick.id} className="row">
                 <div className="balls">

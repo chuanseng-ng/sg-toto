@@ -23,7 +23,16 @@ function isSavedPick(value: unknown): value is SavedPick {
 }
 
 // Storage can be unavailable or full (private browsing, blocked site data).
-// Saved picks are a convenience, so every access fails quietly.
+// Saved picks are a convenience, so every access fails quietly and the list is
+// also held in memory, which keeps it complete for the rest of the visit.
+
+let current: SavedPick[] | null = null;
+let persisted = true;
+
+// Another tab has saved: read storage again, unless this tab holds picks it never stored.
+window.addEventListener('storage', (event) => {
+  if (persisted && (event.key === KEY || event.key === null)) current = null;
+});
 
 function read(): string | null {
   try {
@@ -34,10 +43,12 @@ function read(): string | null {
 }
 
 function write(picks: SavedPick[]): SavedPick[] {
+  current = picks;
   try {
     localStorage.setItem(KEY, JSON.stringify(picks));
+    persisted = true;
   } catch {
-    // Keep the list for this visit only.
+    persisted = false;
   }
   return picks;
 }
@@ -50,8 +61,7 @@ function clear(): void {
   }
 }
 
-/** Newest first. */
-export function loadSaved(): SavedPick[] {
+function stored(): SavedPick[] {
   const raw = read();
   if (raw === null) return [];
   try {
@@ -62,6 +72,23 @@ export function loadSaved(): SavedPick[] {
   }
   clear();
   return [];
+}
+
+/** Newest first. */
+export function loadSaved(): SavedPick[] {
+  current ??= stored();
+  return current;
+}
+
+/** Whether the last save or removal reached the browser's storage. */
+export function wasPersisted(): boolean {
+  return persisted;
+}
+
+/** Forgets the in-memory list, as a reload would. For tests only. */
+export function resetSavedForTests(): void {
+  current = null;
+  persisted = true;
 }
 
 export function savePick(p: Omit<SavedPick, 'id' | 'savedAt'>): SavedPick[] {

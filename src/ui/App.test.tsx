@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DrawFile } from '../core/types';
 import { App } from './App';
+import { resetSavedForTests } from './storage';
 
 const FOOTER =
   "TOTO draws are random. Past results don't change your odds. For fun only — play responsibly. Not affiliated with Singapore Pools.";
@@ -40,6 +41,7 @@ async function expectUnavailable() {
 describe('App', () => {
   beforeEach(() => {
     localStorage.clear();
+    resetSavedForTests();
   });
 
   afterEach(() => {
@@ -112,6 +114,39 @@ describe('App', () => {
     const [url, response] = put.mock.calls[0];
     expect(url).toBe(DRAWS_URL);
     expect(await response.json()).toEqual(file);
+  });
+
+  it('announces the data line', async () => {
+    respondWith(file);
+
+    render(<App />);
+
+    const line = await screen.findByText('Results up to draw 4247, 28 Dec 2026');
+    expect(line).toHaveAttribute('role', 'status');
+  });
+
+  it('does not cache a results file that fails validation', async () => {
+    respondWith({ draws: 'no' });
+    const put = vi.fn(async () => {});
+    const open = vi.fn(async () => ({ put }));
+    vi.stubGlobal('caches', { open });
+
+    render(<App />);
+
+    expect(await screen.findByText(UNAVAILABLE)).toBeInTheDocument();
+    expect(open).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('loads the results where there is no cache storage', async () => {
+    expect('caches' in window).toBe(false);
+    respondWith(file);
+
+    render(<App />);
+
+    expect(
+      await screen.findByText('Results up to draw 4247, 28 Dec 2026'),
+    ).toBeInTheDocument();
   });
 
   it('switches tabs and keeps the generated numbers', async () => {

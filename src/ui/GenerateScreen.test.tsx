@@ -1,9 +1,17 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { generate, GenerationError, type Options, type Style } from '../core/generator';
 import type { Draw } from '../core/types';
 import { GenerateScreen } from './GenerateScreen';
 import { STYLE_EXPLANATION, STYLE_LABEL } from './labels';
+import { resetSavedForTests } from './storage';
+
+// The real generator, wrapped so the tests can see what the screen asks it for.
+vi.mock('../core/generator', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../core/generator')>();
+  return { ...actual, generate: vi.fn(actual.generate) };
+});
 
 const draws: Draw[] = [
   { draw: 4245, date: '2026-12-21', numbers: [1, 2, 3, 4, 5, 6], additional: 7 },
@@ -32,10 +40,14 @@ function gridButton(n: number) {
 describe('GenerateScreen', () => {
   beforeEach(() => {
     localStorage.clear();
+    resetSavedForTests();
+    vi.mocked(generate).mockClear();
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
+    Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
   });
 
   it('shows 6 balls after Generate', async () => {
@@ -237,6 +249,7 @@ describe('GenerateScreen', () => {
     expect(screen.getByRole('button', { name: 'Save set 1' })).toBeDisabled();
 
     first.unmount();
+    resetSavedForTests(); // as after a reload
     render(<GenerateScreen draws={draws} />);
     const saved = within(screen.getByRole('list', { name: 'Saved picks' })).getAllByRole(
       'listitem',
@@ -255,5 +268,234 @@ describe('GenerateScreen', () => {
 
     expect(screen.getByRole('button', { name: 'Generate' })).toBeInTheDocument();
     expect(screen.queryByRole('list', { name: 'Saved picks' })).not.toBeInTheDocument();
+  });
+
+  describe('asks the generator for what is on screen', () => {
+    function lastCall(): { style: Style; options: Options } {
+      const [style, options] = vi.mocked(generate).mock.lastCall!;
+      return { style, options };
+    }
+
+    async function setup() {
+      const user = userEvent.setup();
+      render(<GenerateScreen draws={draws} />);
+      return user;
+    }
+
+    it('starts from the defaults', async () => {
+      const user = await setup();
+
+      await pressGenerate(user);
+
+      expect(lastCall()).toEqual({
+        style: 'random',
+        options: {
+          size: 6,
+          sets: 1,
+          avoidPastWinners: true,
+          include: [],
+          exclude: [],
+          window: 'all',
+        },
+      });
+    });
+
+    it('passes the style and the window', async () => {
+      const user = await setup();
+
+      await user.click(screen.getByRole('radio', { name: 'Frequent' }));
+      await user.selectOptions(screen.getByLabelText('Past results to use'), 'Last 50');
+      await pressGenerate(user);
+
+      expect(lastCall().style).toBe('frequent');
+      expect(lastCall().options.window).toBe(50);
+    });
+
+    it('passes the skip toggle, entry size and number of sets', async () => {
+      const user = await setup();
+
+      await user.click(
+        screen.getByRole('checkbox', { name: 'Skip combinations that have already won' }),
+      );
+      await user.selectOptions(screen.getByLabelText('Entry type'), 'System 9');
+      await user.click(screen.getByRole('button', { name: 'More sets' }));
+      await user.click(screen.getByRole('button', { name: 'More sets' }));
+      await pressGenerate(user);
+
+      expect(lastCall().options).toMatchObject({ avoidPastWinners: false, size: 9, sets: 3 });
+    });
+
+    it('passes locked and excluded numbers, and Clear all empties both', async () => {
+      const user = await setup();
+
+      await user.click(gridButton(7));
+      await user.click(gridButton(9));
+      await user.click(gridButton(9));
+      await pressGenerate(user);
+      expect(lastCall().options).toMatchObject({ include: [7], exclude: [9] });
+
+      await user.click(screen.getByRole('button', { name: 'Clear all' }));
+      await pressGenerate(user);
+      expect(lastCall().options).toMatchObject({ include: [], exclude: [] });
+    });
+
+    it('replaces results with the error, and drops the error when an option changes', async () => {
+      const user = await setup();
+      await pressGenerate(user);
+      vi.mocked(generate).mockImplementationOnce(() => {
+        throw new GenerationError('No numbers this time.');
+      });
+
+      await pressGenerate(user);
+
+      expect(screen.queryByRole('list', { name: 'Your numbers' })).not.toBeInTheDocument();
+      expect(screen.getByRole('alert')).toHaveTextContent('No numbers this time.');
+      expect(screen.getByRole('status')).toHaveTextContent(/^$/);
+
+      await user.click(screen.getByRole('button', { name: 'More sets' }));
+
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+  });
+
+  it('brings the alert into view each time Generate fails', async () => {
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element, arg) {
+      expect(arg).toEqual({ block: 'nearest' });
+      scrolled.push(this);
+    };
+    const user = userEvent.setup();
+    render(<GenerateScreen draws={draws} />);
+    for (const n of [1, 2, 3, 4, 5, 6, 7]) await user.click(gridButton(n));
+
+    await pressGenerate(user);
+    expect(scrolled).toEqual([screen.getByRole('alert')]);
+
+    await pressGenerate(user);
+    expect(scrolled).toHaveLength(2);
+  });
+
+  it.each<[string, (user: User) => Promise<void>]>([
+    ['style', (user) => user.click(screen.getByRole('radio', { name: 'Balanced' }))],
+    ['entry type', (user) => user.selectOptions(screen.getByLabelText('Entry type'), 'System 7')],
+    ['number of sets', (user) => user.click(screen.getByRole('button', { name: 'More sets' }))],
+    [
+      'window',
+      (user) => user.selectOptions(screen.getByLabelText('Past results to use'), 'Last 50'),
+    ],
+    [
+      'skip toggle',
+      (user) =>
+        user.click(
+          screen.getByRole('checkbox', { name: 'Skip combinations that have already won' }),
+        ),
+    ],
+    ['locked numbers', (user) => user.click(gridButton(7))],
+  ])('clears the results, but not saved picks, on a change of %s', async (name, act_) => {
+    const user = userEvent.setup();
+    render(<GenerateScreen draws={draws} />);
+    if (name === 'window') await user.click(screen.getByRole('radio', { name: 'Frequent' }));
+    await pressGenerate(user);
+    await user.click(screen.getByRole('button', { name: 'Save set 1' }));
+
+    await act_(user);
+
+    expect(screen.queryByRole('list', { name: 'Your numbers' })).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(/^$/);
+    expect(screen.getByRole('list', { name: 'Saved picks' })).toBeInTheDocument();
+  });
+
+  it('labels each row with its set, entry type and style', async () => {
+    const user = userEvent.setup();
+    render(<GenerateScreen draws={draws} />);
+    await user.click(screen.getByRole('button', { name: 'More sets' }));
+    await pressGenerate(user);
+
+    expect(rows()[0]).toHaveAccessibleName('Set 1 · Ordinary · Random');
+    expect(rows()[1]).toHaveAccessibleName('Set 2 · Ordinary · Random');
+    expect(within(rows()[0]).getByText('Set 1 · Ordinary · Random')).toBeVisible();
+
+    await user.click(screen.getByRole('radio', { name: 'Not seen recently' }));
+    await user.selectOptions(screen.getByLabelText('Entry type'), 'System 8');
+    await pressGenerate(user);
+
+    expect(rows()[0]).toHaveAccessibleName('Set 1 · System 8 · Not seen recently');
+  });
+
+  it('announces how many sets were generated, every time', async () => {
+    const user = userEvent.setup();
+    render(<GenerateScreen draws={draws} />);
+    const status = screen.getByRole('status');
+
+    await pressGenerate(user);
+    expect(status).toHaveTextContent('1 set generated');
+    const first = status.firstChild;
+    await pressGenerate(user);
+    // A new node, so that screen readers hear the same words again.
+    expect(status.firstChild).not.toBe(first);
+
+    await user.click(screen.getByRole('button', { name: 'More sets' }));
+    await pressGenerate(user);
+    expect(status).toHaveTextContent('2 sets generated');
+  });
+
+  it.each([
+    ['Copied', () => Promise.resolve()],
+    ["Couldn't copy", () => Promise.reject(new Error('denied'))],
+  ])('shows %s on the button for two seconds', async (text, writeText) => {
+    const user = userEvent.setup();
+    vi.spyOn(navigator.clipboard, 'writeText').mockImplementation(writeText);
+    render(<GenerateScreen draws={draws} />);
+    await user.click(screen.getByRole('button', { name: 'More sets' }));
+    await pressGenerate(user);
+    const first = screen.getByRole('button', { name: 'Copy set 1' });
+    vi.useFakeTimers();
+
+    await act(async () => {
+      fireEvent.click(first);
+    });
+    expect(first).toHaveTextContent(text);
+    expect(screen.getByRole('button', { name: 'Copy set 2' })).toHaveTextContent(/^Copy$/);
+
+    act(() => {
+      vi.advanceTimersByTime(1900);
+    });
+    expect(first).toHaveTextContent(text);
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(first).toHaveTextContent(/^Copy$/);
+  });
+
+  it('keeps picks and says so when the browser is not storing data', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    const user = userEvent.setup();
+    render(<GenerateScreen draws={draws} />);
+    await user.click(screen.getByRole('button', { name: 'More sets' }));
+    await pressGenerate(user);
+
+    await user.click(screen.getByRole('button', { name: 'Save set 1' }));
+    await user.click(screen.getByRole('button', { name: 'Save set 2' }));
+
+    const saved = within(screen.getByRole('list', { name: 'Saved picks' })).getAllByRole(
+      'listitem',
+    );
+    expect(saved).toHaveLength(2);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      "Saved for this visit only — this browser isn't storing data.",
+    );
+  });
+
+  it('marks its unstyled lists as lists', async () => {
+    const user = userEvent.setup();
+    render(<GenerateScreen draws={draws} />);
+    await pressGenerate(user);
+    await user.click(screen.getByRole('button', { name: 'Save set 1' }));
+
+    for (const name of ['Your numbers', 'Saved picks']) {
+      expect(screen.getByRole('list', { name })).toHaveAttribute('role', 'list');
+    }
   });
 });

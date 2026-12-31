@@ -33,7 +33,7 @@ export function App() {
     <div className="app">
       <header>
         <h1>SG TOTO Picker</h1>
-        <p className="data-line">{dataLine(state)}</p>
+        <p className="data-line" role="status">{dataLine(state)}</p>
       </header>
 
       <main>
