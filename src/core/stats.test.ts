@@ -98,9 +98,40 @@ describe('topPairs', () => {
   });
 });
 
+describe('topPairs tie-breaks', () => {
+  it('orders by count, then a, then b, whatever order the pairs were seen in', () => {
+    const draws = [
+      makeDraw(3000, [44, 45, 46, 47, 48, 49], 1),
+      makeDraw(3001, [7, 40, 41, 42, 43, 44], 1),
+      makeDraw(3002, [7, 8, 9, 10, 11, 12], 1),
+      makeDraw(3003, [44, 45, 46, 47, 48, 49], 1),
+    ];
+    const order = topPairs(draws, 26).map((p) => `${p.a}-${p.b}:${p.count}`);
+    expect(order.slice(0, 2)).toEqual(['44-45:2', '44-46:2']);
+    expect(order.slice(15)).toEqual([
+      '7-8:1',
+      '7-9:1',
+      '7-10:1',
+      '7-11:1',
+      '7-12:1',
+      '7-40:1',
+      '7-41:1',
+      '7-42:1',
+      '7-43:1',
+      '7-44:1',
+      '8-9:1',
+    ]);
+  });
+});
+
 describe('distributions', () => {
   it('groups draws by odd/even split', () => {
     expect(oddEvenDistribution(set)).toEqual({ '3/3': 1, '2/4': 1, '4/2': 1, '6/0': 1 });
+  });
+
+  it('counts 24 as low and 25 as high', () => {
+    const draws = [makeDraw(3000, [1, 2, 3, 24, 25, 49], 7)];
+    expect(lowHighDistribution(draws)).toEqual({ '4/2': 1 });
   });
 
   it('groups draws by low/high split', () => {
@@ -128,6 +159,31 @@ describe('sumStats', () => {
         { from: 180, to: 199, count: 1 },
       ],
     });
+  });
+
+  it('takes percentiles by nearest rank', () => {
+    // Sums 21 to 30, out of order.
+    const draws = [3, 9, 0, 7, 1, 8, 2, 6, 4, 5].map((extra, i) =>
+      makeDraw(3000 + i, [1, 2, 3, 4, 5, 6 + extra], 49),
+    );
+    expect(sumStats(draws)).toMatchObject({ p10: 21, p90: 29 });
+  });
+
+  it.each([
+    [40, [1, 2, 3, 4, 5, 25]],
+    [200, [20, 25, 30, 35, 44, 46]],
+  ])('puts a largest sum of %i at the start of its own bin', (sum, numbers) => {
+    const draws = [
+      makeDraw(3000, [1, 2, 3, 4, 5, 6], 7),
+      makeDraw(3001, numbers, 7),
+    ];
+    const bins = sumStats(draws)!.histogram;
+    expect(bins.at(-1)).toEqual({ from: sum, to: sum + 19, count: 1 });
+    expect(bins.map((b) => b.from)).toEqual(
+      Array.from({ length: (sum - 20) / 20 + 1 }, (_, i) => 20 + i * 20),
+    );
+    expect(bins.every((b) => b.to === b.from + 19)).toBe(true);
+    expect(bins.reduce((total, b) => total + b.count, 0)).toBe(draws.length);
   });
 
   it('returns null for no draws', () => {

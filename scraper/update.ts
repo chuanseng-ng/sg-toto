@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { FIRST_49_DRAW, type Draw, type DrawFile } from '../src/core/types';
 import { parseDrawFile, validateHistory, validateUpdate } from '../src/core/validate';
@@ -9,7 +10,7 @@ import {
   TOP_DRAWS_URL,
   type Fetcher,
 } from './fetch';
-import { parseDrawList, parseDraws } from './parse';
+import { ParseError, parseDrawList, parseDraws } from './parse';
 
 const PROGRESS_EVERY = 50;
 const MS_PER_DAY = 86_400_000;
@@ -22,6 +23,9 @@ export function checkFreshness(
   const newest = draws.at(-1);
   if (!newest) return 'No draws stored.';
   const age = (Date.parse(today) - Date.parse(newest.date)) / MS_PER_DAY;
+  if (age < 0) {
+    return `Bad data: the newest draw (${newest.draw}) is dated ${newest.date}, after ${today}.`;
+  }
   if (age <= maxAgeDays) return null;
   return `Stale data: the newest draw (${newest.draw}) is dated ${newest.date}, ${age} days before ${today}.`;
 }
@@ -36,50 +40,114 @@ function assertValid(problems: string[]): void {
   if (problems.length > 0) throw new Error(problems.join('; '));
 }
 
+type DrawList = Map<number, boolean>; // draw number -> cancelled
+
+async function loadDrawList(fetcher: Fetcher): Promise<DrawList> {
+  const entries = parseDrawList(await fetcher(DRAW_LIST_URL));
+  return new Map(entries.map((e) => [e.draw, e.cancelled]));
+}
+
+/** fetchDraw, but also null when the page holds nothing but a blank (cancelled) draw. */
+async function fetchDrawUnlessBlank(n: number, fetcher: Fetcher): Promise<Draw | null> {
+  try {
+    return await fetchDraw(n, fetcher);
+  } catch (error) {
+    if (error instanceof ParseError && error.message === 'No draws found on the page') {
+      return null;
+    }
+    throw error;
+  }
+}
+
+/** Throws unless the draw list vouches that there is no draw n. */
+function assertGap(n: number, list: DrawList): void {
+  // Older than the first entry is fine; newer than the last one the list cannot know.
+  if (n > Math.max(...list.keys())) {
+    throw new Error(`Draw ${n}: no page, and the draw list does not reach it yet.`);
+  }
+  if (list.get(n) === false) {
+    throw new Error(`Draw ${n} is in the draw list but its page does not show it.`);
+  }
+}
+
+/** The top draws by number; two copies of a draw must agree. */
+function byDrawNumber(draws: Draw[]): Map<number, Draw> {
+  const result = new Map<number, Draw>();
+  for (const draw of draws) {
+    const seen = result.get(draw.draw);
+    if (seen && JSON.stringify(seen) !== JSON.stringify(draw)) {
+      throw new Error(`Two different results for draw ${draw.draw} on the same page.`);
+    }
+    result.set(draw.draw, draw);
+  }
+  return result;
+}
+
 export async function runUpdate(
   existing: Draw[],
   fetcher: Fetcher,
-  opts: { backfill: boolean; onProgress?: (draws: Draw[]) => void },
+  opts: { backfill: boolean; onProgress?: (draws: Draw[]) => void; today?: string },
 ): Promise<Draw[]> {
   if (existing.length === 0 && !opts.backfill) {
     throw new Error('No stored draws. Run with --backfill to fetch the full history.');
   }
+  const today = opts.today ?? todayInSingapore(new Date());
 
-  const top = new Map(
-    parseDraws(await fetcher(TOP_DRAWS_URL)).map((d) => [d.draw, d]),
-  );
+  const top = byDrawNumber(parseDraws(await fetcher(TOP_DRAWS_URL)));
   // An overlapping draw must match what is already stored.
   const overlap = existing.filter((d) => top.has(d.draw));
   assertValid(validateUpdate(overlap, [...top.values()]));
 
   const latest = Math.max(...top.keys());
   const last = existing.at(-1);
+  if (last && latest < last.draw) {
+    console.warn(
+      `Warning: the site's latest draw ${latest} is behind stored draw ${last.draw}.`,
+    );
+  }
   const start = last ? last.draw + 1 : FIRST_49_DRAW;
   const result = [...existing];
-  let drawList: Map<number, boolean> | undefined; // draw number -> cancelled
+  // Checked before storing, so that progress saves never contain a future date.
+  const add = (draw: Draw) => {
+    if (draw.date > today) {
+      throw new Error(`Draw ${draw.draw} is dated ${draw.date}, after today (${today}).`);
+    }
+    result.push(draw);
+  };
+  let drawList: DrawList | undefined;
+  let listTried = false;
   let fetched = 0;
 
   for (let n = start; n <= latest; n += 1) {
     const covered = top.get(n);
     if (covered) {
-      result.push(covered);
+      add(covered);
       continue;
     }
 
-    drawList ??= new Map(
-      parseDrawList(await fetcher(DRAW_LIST_URL)).map((e) => [e.draw, e.cancelled]),
-    );
-    if (drawList.get(n) === true) {
+    if (!listTried) {
+      listTried = true;
+      try {
+        drawList = await loadDrawList(fetcher);
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        console.warn(`Warning: could not load the draw list: ${reason}`);
+      }
+    }
+    if (drawList?.get(n) === true) {
       console.log(`Draw ${n}: cancelled, skipped.`);
       continue;
     }
 
-    const draw = (await fetchDraw(n, fetcher)) ?? (await fetchDraw(n, fetcher));
+    const draw =
+      (await fetchDrawUnlessBlank(n, fetcher)) ??
+      (await fetchDrawUnlessBlank(n, fetcher));
     if (draw) {
-      result.push(draw);
-    } else if (drawList.has(n)) {
-      throw new Error(`Draw ${n} is in the draw list but its page shows another draw.`);
+      add(draw);
     } else {
+      // Never accept a gap without a list.
+      drawList ??= await loadDrawList(fetcher);
+      assertGap(n, drawList);
       console.log(`Draw ${n}: the site has no such draw, leaving a gap.`);
     }
 
@@ -104,27 +172,28 @@ function readDraws(): Draw[] {
   return parseDrawFile(JSON.parse(text)).draws;
 }
 
-function writeDraws(draws: Draw[]): void {
+/** Writes the data file via a temp file, so it is never left half-written. */
+export function writeDrawFile(path: string, draws: Draw[], now: Date): void {
   assertValid(validateHistory(draws));
   const file: DrawFile = {
-    updatedAt: new Date().toISOString(),
+    updatedAt: now.toISOString(),
     firstDraw: FIRST_49_DRAW,
     draws,
   };
-  mkdirSync(new URL('.', pathToFileURL(DATA_FILE)), { recursive: true });
-  const temp = `${DATA_FILE}.tmp`;
+  mkdirSync(dirname(path), { recursive: true });
+  const temp = `${path}.tmp`;
   writeFileSync(temp, `${JSON.stringify(file)}\n`);
-  renameSync(temp, DATA_FILE);
+  renameSync(temp, path);
 }
 
-/** Today's date in Singapore as YYYY-MM-DD. */
-function todayInSingapore(): string {
+/** The date in Singapore as YYYY-MM-DD. */
+export function todayInSingapore(now: Date): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Singapore',
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-  }).format(new Date());
+  }).format(now);
 }
 
 async function main(args: string[]): Promise<void> {
@@ -134,21 +203,32 @@ async function main(args: string[]): Promise<void> {
     backfill,
     onProgress: backfill
       ? (partial) => {
-          writeDraws(partial);
+          writeDrawFile(DATA_FILE, partial, new Date());
           console.log(`Saved ${partial.length} draws, up to ${partial.at(-1)?.draw}.`);
         }
       : undefined,
   });
 
   // Stored draws are never removed or altered, so a new length means new data.
-  if (draws.length !== existing.length) writeDraws(draws);
+  if (draws.length !== existing.length) writeDrawFile(DATA_FILE, draws, new Date());
   console.log(`${draws.length} draws stored, ${draws.length - existing.length} new.`);
 
-  const stale = checkFreshness(draws, todayInSingapore());
+  const stale = checkFreshness(draws, todayInSingapore(new Date()));
   if (stale) throw new Error(stale);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+/** Whether the module at moduleUrl is the script Node was started with. */
+export function isEntryPoint(argv1: string | undefined, moduleUrl: string): boolean {
+  if (!argv1) return false;
+  try {
+    return moduleUrl === pathToFileURL(realpathSync(argv1)).href;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+if (isEntryPoint(process.argv[1], import.meta.url)) {
   main(process.argv.slice(2)).catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
