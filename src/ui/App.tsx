@@ -1,20 +1,15 @@
 import { useState } from 'react';
 import type { Draw } from '../core/types';
+import { formatDate } from './format';
 import { GenerateScreen } from './GenerateScreen';
+import { HistoryScreen } from './HistoryScreen';
+import { StatsScreen } from './StatsScreen';
 import { useDraws, type DrawsState } from './useDraws';
 
 const TABS = ['Generate', 'Stats', 'History'] as const;
 type Tab = (typeof TABS)[number];
 
 const NO_DRAWS: Draw[] = [];
-const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
-
-/** "2026-12-28" -> "28 Dec 2026" */
-function formatDate(iso: string): string {
-  const [year, month, day] = iso.split('-').map(Number);
-  return `${day} ${MONTHS[month - 1]} ${year}`;
-}
-
 function dataLine(state: DrawsState): string {
   if (state.status === 'loading') return 'Loading past results…';
   const latest = state.status === 'ready' ? state.file.draws.at(-1) : undefined;
@@ -26,6 +21,13 @@ export function App() {
   const state = useDraws();
   const [tab, setTab] = useState<Tab>('Generate');
   const draws = state.status === 'ready' ? state.file.draws : NO_DRAWS;
+
+  function show(next: Tab) {
+    if (next === tab) return;
+    setTab(next);
+    // The screens differ a lot in length; start each one from its top.
+    document.documentElement.scrollTo?.(0, 0);
+  }
 
   return (
     <div className="app">
@@ -39,18 +41,8 @@ export function App() {
         <div hidden={tab !== 'Generate'}>
           <GenerateScreen draws={draws} />
         </div>
-        {tab === 'Stats' && (
-          <section className="placeholder">
-            <h2>Stats</h2>
-            <p>Statistics are coming soon.</p>
-          </section>
-        )}
-        {tab === 'History' && (
-          <section className="placeholder">
-            <h2>History</h2>
-            <p>Past draws are coming soon.</p>
-          </section>
-        )}
+        {tab === 'Stats' && <StatsScreen draws={draws} />}
+        {tab === 'History' && <HistoryScreen draws={draws} />}
       </main>
 
       <div className="dock">
@@ -64,7 +56,7 @@ export function App() {
               key={name}
               type="button"
               aria-current={tab === name ? 'page' : undefined}
-              onClick={() => setTab(name)}
+              onClick={() => show(name)}
             >
               {name}
             </button>

@@ -148,9 +148,17 @@ describe('App', () => {
       await user.click(screen.getByRole('radio', { name }));
       check();
     }
-    for (const name of ['Stats', 'History']) {
-      await user.click(tabs.getByRole('button', { name }));
-      check();
-    }
+    await user.click(tabs.getByRole('button', { name: 'Stats' }));
+    expect(screen.getByText('Based on 1 draw')).toBeInTheDocument();
+    check();
+    await user.click(screen.getByRole('radio', { name: 'Additional' }));
+    await user.click(screen.getByRole('radio', { name: 'By count' }));
+    check();
+
+    await user.click(tabs.getByRole('button', { name: 'History' }));
+    expect(screen.getByRole('list', { name: 'Past draws' })).toHaveTextContent('Draw 4247');
+    check();
+    await user.type(screen.getByRole('searchbox'), 'zzz');
+    check();
   });
 });

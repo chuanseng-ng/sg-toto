@@ -8,10 +8,9 @@ import {
   type Options,
   type Style,
 } from '../core/generator';
-import type { Window } from '../core/stats';
 import { MAX_NUMBER, type Draw } from '../core/types';
 import { Ball } from './Ball';
-import { STYLE_EXPLANATION, STYLE_LABEL } from './labels';
+import { STYLE_EXPLANATION, STYLE_LABEL, WINDOWS } from './labels';
 import { loadSaved, removePick, savePick } from './storage';
 
 const STYLES: Style[] = ['random', 'frequent', 'notSeenRecently', 'balanced'];
@@ -19,12 +18,6 @@ const SIZES: EntrySize[] = [6, 7, 8, 9, 10, 11, 12];
 const MIN_SETS = 1;
 const MAX_SETS = 10;
 const ALL_NUMBERS = Array.from({ length: MAX_NUMBER }, (_, i) => i + 1);
-const WINDOWS: { value: Window; label: string }[] = [
-  { value: 'all', label: 'All results' },
-  { value: 100, label: 'Last 100' },
-  { value: 50, label: 'Last 50' },
-];
-
 type Choice = 'none' | 'include' | 'exclude';
 const CHOICE_TEXT: Record<Choice, string> = {
   none: 'not selected',
