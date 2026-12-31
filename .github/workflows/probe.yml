@@ -1,0 +1,36 @@
+name: Probe results site
+
+# Proves that GitHub-hosted runners can reach the Singapore Pools results pages.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/probe.yml
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch the top-draws and single-draw pages
+        env:
+          UA: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36
+          TOP_URL: https://www.singaporepools.com.sg/DataFileArchive/Lottery/Output/toto_result_top_draws_en.html
+          SINGLE_URL: https://www.singaporepools.com.sg/en/product/sr/Pages/toto_results.aspx?sppl=RHJhd051bWJlcj00MjQ3
+        run: |
+          failed=0
+          for url in "$TOP_URL" "$SINGLE_URL"; do
+            : > page.html
+            status=$(curl -sS --max-time 60 -A "$UA" -o page.html -w '%{http_code}' "$url") || status="${status:-000}"
+            count=$(grep -c "class='win1'" page.html || true)
+            echo "$url -> HTTP $status, win1 matches: $count"
+            if [ "$status" != "200" ] || [ "$count" -eq 0 ]; then
+              echo "::error::Probe failed for $url (HTTP $status, win1 matches: $count)"
+              failed=1
+            fi
+            sleep 1
+          done
+          exit "$failed"
