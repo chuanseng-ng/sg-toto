@@ -1,0 +1,59 @@
+name: Update data
+
+# Nightly: fetches new results, saves them on the `data` branch and redeploys.
+
+on:
+  schedule:
+    - cron: '30 15 * * *' # 23:30 in Singapore
+  workflow_dispatch:
+
+concurrency:
+  group: update-data
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      changed: ${{ steps.detect.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test -- scraper src/core
+      - name: Overlay data
+        run: |
+          npx tsx scripts/overlay-data.mjs
+          cp public/data/draws.json "$RUNNER_TEMP/before.json"
+      # Fails the run on a bad page or stale results.
+      - run: npm run scrape
+      - name: Detect new results
+        id: detect
+        run: |
+          if cmp -s public/data/draws.json "$RUNNER_TEMP/before.json"; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save results on the data branch
+        if: steps.detect.outputs.changed == 'true'
+        run: bash scripts/publish-data.sh
+
+  deploy:
+    needs: update
+    if: needs.update.outputs.changed == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy.yml

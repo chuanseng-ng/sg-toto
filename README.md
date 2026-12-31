@@ -1,0 +1,68 @@
+# SG TOTO Picker
+
+An installable web app that suggests Singapore TOTO numbers in a few styles
+(Random, Frequent, Not seen recently, Balanced), using past results published
+by Singapore Pools as the reference. It works offline with the last results it
+loaded.
+
+**TOTO draws are random. Past results don't change your odds.** The styles only
+shape what a pick looks like. For fun only; play responsibly. This project is
+not affiliated with Singapore Pools.
+
+## Local development
+
+Needs Node 22.
+
+```sh
+npm ci
+npm run dev        # local server
+npm test
+npm run lint
+npm run typecheck
+npm run build      # output in dist/
+npm run scrape     # add new results to public/data/draws.json
+```
+
+The app is served under `/sg-toto/`. The service worker only runs in a build
+(`npm run build`, then `npx vite preview`).
+
+## How the results stay current
+
+The *Update data* workflow runs every night (23:30 Singapore time), fetches any
+new results and, if there are some, redeploys the app.
+
+The newest results live on a branch named `data`, in one file, `draws.json`,
+because the workflow cannot commit to `main`. `public/data/draws.json` on `main`
+is the starting copy; each deploy uses whichever of the two is newer.
+
+## One-time setup
+
+The repository is public and `main` is its default branch. Scheduled runs and
+GitHub Pages only work from there, so **the workflows have not yet been run on
+GitHub**; the first real test is after merging.
+
+1. Settings → Pages → Source: **GitHub Actions**.
+2. Merge the pull request. The push to `main` starts the first *Deploy* run.
+   If you merged before step 1 and that run failed, open Actions → *Deploy* →
+   **Run workflow**.
+3. Open Actions → *Update data* → **Run workflow** once (or wait for the nightly
+   run). It only redeploys when there are new results.
+
+The app is then at `https://chuanseng-ng.github.io/sg-toto/`.
+
+## When the nightly update fails
+
+Open the failed run in Actions and read the log. The app keeps serving the last
+good results in the meantime.
+
+- **The site was unreachable:** run the workflow again later.
+- **Parse or validation errors:** the results page has probably changed. The
+  parser (`scraper/parse.ts`) needs a fix.
+- **"Stale data":** no draw newer than 6 days was found. Check the results site;
+  if it shows newer draws, the scraper needs a fix.
+- **The update worked but the deploy failed:** the next night will not retry it.
+  Use **Re-run failed jobs**, or run the *Deploy* workflow.
+
+GitHub can pause scheduled workflows in a public repository that has had no
+activity for 60 days. If that happens, re-enable *Update data* from the Actions
+tab.
