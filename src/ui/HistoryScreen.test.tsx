@@ -1,6 +1,6 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Draw } from '../core/types';
 import { HistoryScreen } from './HistoryScreen';
 
@@ -113,7 +113,7 @@ describe('HistoryScreen', () => {
 
     await search('zzz');
 
-    expect(screen.getByText('No draws match.')).toBeInTheDocument();
+    expect(screen.getByText('No draws match.', { selector: '.found' })).toBeInTheDocument();
     expect(rows()).toHaveLength(0);
     expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
   });
@@ -127,6 +127,102 @@ describe('HistoryScreen', () => {
     await user.clear(screen.getByRole('searchbox'));
 
     expect(rows()).toHaveLength(50);
+  });
+
+  it('moves focus to the first newly shown row, including on the last page', async () => {
+    const user = userEvent.setup();
+    render(<HistoryScreen draws={draws} />);
+
+    await user.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(rows()[50]).toHaveFocus();
+    expect(rows()[50]).toHaveAttribute('tabindex', '-1');
+
+    await user.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(rows()[100]).toHaveFocus();
+  });
+
+  it('marks its unstyled list as a list', () => {
+    render(<HistoryScreen draws={draws} />);
+
+    expect(screen.getByRole('list', { name: 'Past draws' })).toHaveAttribute('role', 'list');
+  });
+
+  it.each(['0', '00', '50', '99'])('matches nothing for %s, which is not a number', async (q) => {
+    render(<HistoryScreen draws={draws} />);
+
+    await search(q);
+
+    expect(rows()).toHaveLength(0);
+    expect(screen.getByText('No draws match.', { selector: '.found' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['december 2026', (d: string) => d.startsWith('2026-12')],
+    ['28 December 2026', (d: string) => d === '2026-12-28'],
+    ['2026-12-28', (d: string) => d === '2026-12-28'],
+    ['2026-12', (d: string) => d.startsWith('2026-12')],
+  ])('finds draws by the date written as %s', async (q, matches) => {
+    render(<HistoryScreen draws={draws} />);
+
+    await search(q);
+
+    const expected = draws.filter((d) => matches(d.date));
+    expect(expected.length).toBeGreaterThan(0);
+    expect(rows().map((row) => row.querySelector('.draw-title')!.textContent!.split(' · ')[0])).toEqual(
+      [...expected].reverse().map((d) => `Draw ${d.draw}`),
+    );
+  });
+
+  describe('with the first stored draws', () => {
+    const first: Draw[] = [
+      { draw: 2995, date: '2014-10-09', numbers: [1, 2, 3, 4, 5, 6], additional: 7 },
+      { draw: 2996, date: '2014-10-13', numbers: [1, 2, 3, 4, 5, 6], additional: 7 },
+      { draw: 3017, date: '2015-01-01', numbers: [1, 2, 3, 4, 5, 6], additional: 7 },
+    ];
+
+    it.each([
+      ['2995', ['Draw 2995']],
+      ['2994', []],
+      ['2014', ['Draw 2996', 'Draw 2995']],
+    ])('reads %s correctly', async (q, expected) => {
+      render(<HistoryScreen draws={first} />);
+
+      await search(q);
+
+      expect(rows().map((row) => row.querySelector('.draw-title')!.textContent!.split(' · ')[0])).toEqual(
+        expected,
+      );
+      if (expected.length === 0) {
+        expect(screen.getByText('No draws match.', { selector: '.found' })).toBeInTheDocument();
+      }
+    });
+  });
+
+  it('shows the count at once but announces it only after typing pauses', () => {
+    vi.useFakeTimers();
+    try {
+      render(<HistoryScreen draws={draws} />);
+      const spoken = screen.getByRole('status');
+      const type = (value: string) =>
+        fireEvent.change(screen.getByRole('searchbox'), { target: { value } });
+      const wait = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+      wait(400);
+      expect(spoken).toHaveTextContent('120 draws');
+
+      type('4');
+      wait(300);
+      type('4247');
+      expect(document.querySelector('.found')).toHaveTextContent('1 draw');
+      wait(300);
+      expect(spoken).toHaveTextContent('120 draws');
+      wait(100);
+      expect(spoken).toHaveTextContent('1 draw');
+      expect(spoken).toHaveAttribute('aria-atomic', 'true');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('says when there are no results', () => {

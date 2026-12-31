@@ -488,6 +488,48 @@ describe('GenerateScreen', () => {
     );
   });
 
+  it('repeats the not-stored warning by the saved picks heading', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    const user = userEvent.setup();
+    render(<GenerateScreen draws={draws} />);
+    await pressGenerate(user);
+    await user.click(screen.getByRole('button', { name: 'Save set 1' }));
+    // Changing an option clears the announcement, but the warning stays.
+    await user.click(screen.getByRole('button', { name: 'More sets' }));
+
+    const heading = screen.getByRole('heading', { name: 'Saved picks' });
+    expect(heading.previousElementSibling).toHaveTextContent(
+      "Saved for this visit only — this browser isn't storing data.",
+    );
+  });
+
+  it('shows the not-stored warning once, while still announcing it', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    const user = userEvent.setup();
+    render(<GenerateScreen draws={draws} />);
+    await pressGenerate(user);
+    await user.click(screen.getByRole('button', { name: 'Save set 1' }));
+
+    const shown = screen
+      .getAllByText(/isn't storing data/)
+      .filter((el) => !el.closest('.visually-hidden'));
+    expect(shown).toHaveLength(1);
+    expect(screen.getByRole('status')).toHaveTextContent(/isn't storing data/);
+  });
+
+  it('has no warning by the saved picks when they are stored', async () => {
+    const user = userEvent.setup();
+    render(<GenerateScreen draws={draws} />);
+    await pressGenerate(user);
+    await user.click(screen.getByRole('button', { name: 'Save set 1' }));
+
+    expect(screen.queryByText(/isn't storing data/)).not.toBeInTheDocument();
+  });
+
   it('marks its unstyled lists as lists', async () => {
     const user = userEvent.setup();
     render(<GenerateScreen draws={draws} />);

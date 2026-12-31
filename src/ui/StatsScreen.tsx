@@ -63,7 +63,8 @@ function splitBars(
     .map(([key, draws]) => {
       const [a, b] = key.split('/');
       const name = `${a} ${first}, ${b} ${second}`;
-      const percent = `${Math.round((draws / total) * 100)}%`;
+      const rounded = Math.round((draws / total) * 100);
+      const percent = rounded === 0 && draws > 0 ? '<1%' : `${rounded}%`;
       return {
         key,
         name,
@@ -169,7 +170,8 @@ export function StatsScreen({ draws }: { draws: Draw[] }): React.JSX.Element {
       <section className="card">
         <h3>Not seen recently</h3>
         <p className="meta">Across all results</p>
-        <ol className="tiles" aria-label="Not seen recently">
+        <p className="meta">Winning numbers only; the additional number isn't counted.</p>
+        <ol className="tiles" role="list" aria-label="Not seen recently">
           {notSeen.map(({ n, since }) => (
             <li key={n}>{`${n} — ${count(since, 'draw')} ago`}</li>
           ))}
@@ -179,7 +181,7 @@ export function StatsScreen({ draws }: { draws: Draw[] }): React.JSX.Element {
       <section className="card">
         <h3>Most common pairs</h3>
         <p className="meta">Number of draws with both numbers</p>
-        <ol className="tiles" aria-label="Most common pairs">
+        <ol className="tiles" role="list" aria-label="Most common pairs">
           {stats.pairs.map((pair) => (
             <li key={`${pair.a}-${pair.b}`} className="pair">
               <span>

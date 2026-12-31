@@ -10,6 +10,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "test": "vitest run",
+    "test:tz": "TZ=America/Los_Angeles vitest run src/ui && TZ=Pacific/Kiritimati vitest run src/ui",
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "scrape": "tsx scraper/update.ts"

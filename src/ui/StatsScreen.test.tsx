@@ -86,6 +86,33 @@ describe('StatsScreen', () => {
     expect(text('Not seen recently')[0]).toBe('8 — 4 draws ago');
   });
 
+  it('says that the additional number is not counted', () => {
+    render(<StatsScreen draws={draws} />);
+
+    expect(
+      screen.getByText("Winning numbers only; the additional number isn't counted."),
+    ).toBeInTheDocument();
+  });
+
+  it('shows <1% rather than 0% for a count that is not zero', () => {
+    const rare = [
+      draw(1, [1, 3, 5, 7, 9, 11], 2),
+      ...Array.from({ length: 200 }, (_, i) => draw(2 + i, [2, 4, 6, 8, 10, 12], 1)),
+    ];
+    render(<StatsScreen draws={rare} />);
+
+    expect(screen.getByLabelText('6 odd, 0 even: 1 draw (<1%)')).toHaveTextContent('1 (<1%)');
+    expect(screen.getByLabelText('0 odd, 6 even: 200 draws (100%)')).toBeInTheDocument();
+  });
+
+  it('marks its unstyled lists as lists', () => {
+    render(<StatsScreen draws={draws} />);
+
+    const lists = screen.getAllByRole('list');
+    expect(lists).toHaveLength(6);
+    for (const list of lists) expect(list).toHaveAttribute('role', 'list');
+  });
+
   it('keeps "Not seen recently" on the full history when a window is chosen', async () => {
     const user = userEvent.setup();
     // Every number comes up in the first 8 draws; then 60 draws of 1–6 only.

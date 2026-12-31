@@ -23,6 +23,11 @@ esac
 
 cp public/data/draws.json "$work/draws.json"
 git -C "$work" add draws.json
+if git -C "$work" diff --cached --quiet; then
+  echo "Nothing to publish: the data branch already has these results."
+  git worktree remove --force "$work"
+  exit 0
+fi
 git -C "$work" \
   -c user.name='github-actions[bot]' \
   -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \

@@ -334,12 +334,20 @@ export function GenerateScreen({ draws }: { draws: Draw[] }): React.JSX.Element 
           )
         )}
         <p className="notice" role="status">
-          <span key={notice.id}>{notice.text}</span>
+          {/* The not-stored warning is shown by the saved picks, so here it is only read out. */}
+          <span
+            key={notice.id}
+            className={notice.text === NOT_PERSISTED ? 'visually-hidden' : undefined}
+          >
+            {notice.text}
+          </span>
         </p>
       </section>
 
       {saved.length > 0 && (
         <section className="saved">
+          {/* Stays for as long as it is true; the announcement above is cleared by other actions. */}
+          {!wasPersisted() && <p className="notice">{NOT_PERSISTED}</p>}
           <h2>Saved picks</h2>
           <ul className="rows" role="list" aria-label="Saved picks">
             {saved.map((pick) => (

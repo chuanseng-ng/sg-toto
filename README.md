@@ -17,6 +17,7 @@ Needs Node 22.
 npm ci
 npm run dev        # local server
 npm test
+npm run test:tz    # screen tests again, in timezones far from UTC
 npm run lint
 npm run typecheck
 npm run build      # output in dist/
@@ -41,12 +42,15 @@ The repository is public and `main` is its default branch. Scheduled runs and
 GitHub Pages only work from there, so **the workflows have not yet been run on
 GitHub**; the first real test is after merging.
 
-1. Settings → Pages → Source: **GitHub Actions**.
+1. **Before merging**, set Settings → Pages → Source: **GitHub Actions**.
 2. Merge the pull request. The push to `main` starts the first *Deploy* run.
-   If you merged before step 1 and that run failed, open Actions → *Deploy* →
-   **Run workflow**.
+   If it fails because Pages was not enabled, enable it (step 1), then open
+   Actions → *Deploy* → **Run workflow**.
 3. Open Actions → *Update data* → **Run workflow** once (or wait for the nightly
    run). It only redeploys when there are new results.
+
+Optionally, make the CI job `check` a required status check in the ruleset for
+`main`.
 
 The app is then at `https://chuanseng-ng.github.io/sg-toto/`.
 
@@ -58,10 +62,18 @@ good results in the meantime.
 - **The site was unreachable:** run the workflow again later.
 - **Parse or validation errors:** the results page has probably changed. The
   parser (`scraper/parse.ts`) needs a fix.
-- **"Stale data":** no draw newer than 6 days was found. Check the results site;
-  if it shows newer draws, the scraper needs a fix.
+- **"altered by the update":** the site changed a result already stored. Check it
+  on the Singapore Pools site and correct `draws.json` on the `data` branch (if
+  there is no `data` branch yet, correct `public/data/draws.json` through a pull
+  request to `main`), then run the *Deploy* workflow. Editing only `main` has no
+  effect while the `data` branch is as new or newer.
+- **"Stale data":** no draw newer than 6 days was found. Any newer draws that
+  were fetched are still saved and deployed. Check the results site; if it shows
+  newer draws, the scraper needs a fix.
 - **The update worked but the deploy failed:** the next night will not retry it.
-  Use **Re-run failed jobs**, or run the *Deploy* workflow.
+  Run the *Deploy* workflow fresh (Actions → *Deploy* → **Run workflow**). Do not
+  use **Re-run failed jobs**: a re-run uploads a second Pages artifact and the
+  deploy step rejects duplicates.
 
 GitHub can pause scheduled workflows in a public repository that has had no
 activity for 60 days. If that happens, re-enable *Update data* from the Actions

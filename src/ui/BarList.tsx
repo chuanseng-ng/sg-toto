@@ -19,7 +19,7 @@ export function BarList({
 }): React.JSX.Element {
   const max = Math.max(1, ...bars.map((bar) => bar.value));
   return (
-    <ol className="bars" aria-label={title}>
+    <ol className="bars" role="list" aria-label={title}>
       {bars.map((bar) => (
         <li key={bar.key}>
           <span className="bar-row" role="img" aria-label={bar.label}>

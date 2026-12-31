@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DrawFile } from '../core/types';
@@ -128,13 +128,13 @@ describe('App', () => {
   it('does not cache a results file that fails validation', async () => {
     respondWith({ draws: 'no' });
     const put = vi.fn(async () => {});
-    const open = vi.fn(async () => ({ put }));
+    const match = vi.fn(async () => undefined);
+    const open = vi.fn(async () => ({ put, match }));
     vi.stubGlobal('caches', { open });
 
     render(<App />);
 
     expect(await screen.findByText(UNAVAILABLE)).toBeInTheDocument();
-    expect(open).not.toHaveBeenCalled();
     expect(put).not.toHaveBeenCalled();
   });
 
@@ -147,6 +147,162 @@ describe('App', () => {
     expect(
       await screen.findByText('Results up to draw 4247, 28 Dec 2026'),
     ).toBeInTheDocument();
+  });
+
+  function cacheHolding(body: unknown) {
+    const match = vi.fn(async (url: string) =>
+      body === undefined || url !== DRAWS_URL ? undefined : new Response(JSON.stringify(body)),
+    );
+    const put = vi.fn(async () => {});
+    const open = vi.fn(async () => ({ match, put }));
+    vi.stubGlobal('caches', { open });
+    return { open, match, put };
+  }
+
+  const LATEST = 'Results up to draw 4247, 28 Dec 2026';
+
+  it.each([
+    ['is missing', () => respondWith(file, 404)],
+    ['cannot be fetched', () => vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')))],
+    ['is invalid', () => respondWith({ draws: 'no' })],
+  ])('uses the cached copy when the results file %s', async (_, arrange) => {
+    arrange();
+    const cache = cacheHolding(file);
+
+    render(<App />);
+
+    expect(await screen.findByText(LATEST)).toBeInTheDocument();
+    expect(cache.open).toHaveBeenCalledWith('draws-data');
+    expect(cache.put).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['empty', undefined],
+    ['invalid', { draws: 'no' }],
+  ])('says the results are unavailable when the cache is %s', async (_, cached) => {
+    respondWith(file, 404);
+    cacheHolding(cached);
+
+    render(<App />);
+
+    await expectUnavailable();
+  });
+
+  describe('when the app is resumed', () => {
+    const START = new Date('2026-12-29T00:00:00Z').getTime();
+    const HOUR = 60 * 60 * 1000;
+    const newer: DrawFile = {
+      ...file,
+      draws: [
+        ...file.draws,
+        { draw: 4248, date: '2026-12-31', numbers: [1, 2, 3, 4, 5, 6], additional: 7 },
+      ],
+    };
+    const NEWER = 'Results up to draw 4248, 31 Dec 2026';
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(START);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+
+    async function resume(after: number, state: DocumentVisibilityState = 'visible') {
+      vi.setSystemTime(START + after);
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state);
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    }
+
+    async function loaded() {
+      const fetchMock = respondWith(file);
+      render(<App />);
+      await screen.findByText(LATEST);
+      return fetchMock;
+    }
+
+    it('loads again after more than an hour, keeping the data meanwhile', async () => {
+      await loaded();
+      let answer!: (response: Response) => void;
+      const slow = vi.fn(() => new Promise<Response>((resolve) => (answer = resolve)));
+      vi.stubGlobal('fetch', slow);
+
+      await resume(HOUR + 1);
+      expect(slow).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(LATEST)).toBeInTheDocument();
+
+      // Not twice while the first is still on its way.
+      await resume(HOUR + 2);
+      expect(slow).toHaveBeenCalledTimes(1);
+
+      await act(async () => answer(new Response(JSON.stringify(newer))));
+      expect(await screen.findByText(NEWER)).toBeInTheDocument();
+    });
+
+    it('does nothing within an hour, or when the app is hidden', async () => {
+      await loaded();
+      const again = respondWith(newer);
+
+      await resume(HOUR);
+      await resume(2 * HOUR, 'hidden');
+
+      expect(again).not.toHaveBeenCalled();
+      expect(screen.getByText(LATEST)).toBeInTheDocument();
+    });
+
+    it('keeps the current data when loading again fails', async () => {
+      await loaded();
+      const failing = vi.fn().mockRejectedValue(new TypeError('offline'));
+      vi.stubGlobal('fetch', failing);
+      // An older copy in the cache must not replace what is on screen.
+      cacheHolding({ ...file, draws: [{ ...file.draws[0], draw: 4246 }] });
+
+      await resume(2 * HOUR);
+
+      expect(failing).toHaveBeenCalled();
+      expect(screen.getByText(LATEST)).toBeInTheDocument();
+    });
+
+    it('tries again at the next resume after showing a cached copy', async () => {
+      respondWith(file, 404);
+      cacheHolding(file);
+      render(<App />);
+      await screen.findByText(LATEST);
+
+      respondWith(newer);
+      await resume(1000);
+
+      expect(await screen.findByText(NEWER)).toBeInTheDocument();
+    });
+  });
+
+  it('keeps the history search and the stats window across tabs', async () => {
+    respondWith(file);
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText(LATEST);
+    const tabs = within(screen.getByRole('navigation'));
+
+    await user.click(tabs.getByRole('button', { name: 'Stats' }));
+    await user.selectOptions(screen.getByLabelText('Past results to use'), 'Last 50');
+    await user.click(tabs.getByRole('button', { name: 'History' }));
+    await user.type(screen.getByRole('searchbox'), '2025');
+    await user.click(tabs.getByRole('button', { name: 'Stats' }));
+
+    // The hidden screens are out of the accessibility tree and the tab order.
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'History' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Generate', current: false })).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: 'Random' })).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox')).toHaveValue('50');
+
+    await user.click(tabs.getByRole('button', { name: 'History' }));
+    expect(screen.getByRole('searchbox')).toHaveValue('2025');
+    expect(screen.queryByRole('list', { name: 'Past draws' })?.children).toHaveLength(0);
   });
 
   it('switches tabs and keeps the generated numbers', async () => {

@@ -17,10 +17,12 @@ permissions:
 jobs:
   update:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     outputs:
-      changed: ${{ steps.detect.outputs.changed }}
+      # Set only once the new results are on the data branch.
+      published: ${{ steps.publish.outputs.published }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -35,8 +37,14 @@ jobs:
         run: |
           npx tsx scripts/overlay-data.mjs
           cp public/data/draws.json "$RUNNER_TEMP/before.json"
-      # Fails the run on a bad page or stale results.
-      - run: npm run scrape
+      # A bad page writes nothing. Stale results are still written, so the exit
+      # status is kept and fails the job only after they have been saved.
+      - name: Scrape
+        id: scrape
+        run: |
+          status=0
+          npm run scrape || status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
       - name: Detect new results
         id: detect
         run: |
@@ -46,12 +54,21 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Save results on the data branch
+        id: publish
         if: steps.detect.outputs.changed == 'true'
-        run: bash scripts/publish-data.sh
+        run: |
+          bash scripts/publish-data.sh
+          echo "published=true" >> "$GITHUB_OUTPUT"
+      - name: Fail if the scrape failed
+        if: steps.scrape.outputs.status != '0'
+        run: |
+          echo "::error::The scrape failed; see the Scrape step."
+          exit 1
 
   deploy:
     needs: update
-    if: needs.update.outputs.changed == 'true'
+    # Also when the update job failed after saving new results.
+    if: ${{ !cancelled() && needs.update.outputs.published == 'true' }}
     permissions:
       contents: read
       pages: write

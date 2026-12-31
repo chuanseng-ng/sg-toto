@@ -9,7 +9,7 @@
   --accent: #b3261e;
   --on-accent: #ffffff;
   --ball: #fff4d6;
-  --ball-line: #c99a1c;
+  --ball-line: #9d7610;
   --ball-text: #33260a;
   --excluded: #e9e7e2;
   --focus: #1a5fd0;
@@ -639,6 +639,19 @@ nav button[aria-current='page'] {
 
   html {
     scroll-padding-bottom: 0;
+  }
+}
+
+/* Narrow phones: six balls, or six and the additional one, still fit on one line. */
+@media (max-width: 379px) {
+  .balls {
+    gap: 0.3rem;
+  }
+
+  .ball,
+  .slot {
+    width: 2.1rem;
+    height: 2.1rem;
   }
 }
 

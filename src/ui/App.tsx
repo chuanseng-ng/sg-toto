@@ -37,12 +37,16 @@ export function App() {
       </header>
 
       <main>
-        {/* Kept mounted so options and results survive a change of tab. */}
+        {/* All kept mounted, so that choices, searches and results survive a change of tab. */}
         <div hidden={tab !== 'Generate'}>
           <GenerateScreen draws={draws} />
         </div>
-        {tab === 'Stats' && <StatsScreen draws={draws} />}
-        {tab === 'History' && <HistoryScreen draws={draws} />}
+        <div hidden={tab !== 'Stats'}>
+          <StatsScreen draws={draws} />
+        </div>
+        <div hidden={tab !== 'History'}>
+          <HistoryScreen draws={draws} />
+        </div>
       </main>
 
       <div className="dock">

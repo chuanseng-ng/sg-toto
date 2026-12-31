@@ -20,6 +20,7 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -33,6 +34,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # A failing test must not go live.
+      - run: npm test
       - name: Overlay data
         run: npx tsx scripts/overlay-data.mjs
       - run: npm run build
