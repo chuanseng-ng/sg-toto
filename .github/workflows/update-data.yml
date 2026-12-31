@@ -1,0 +1,76 @@
+name: Update data
+
+# Nightly: fetches new results, saves them on the `data` branch and redeploys.
+
+on:
+  schedule:
+    - cron: '30 15 * * *' # 23:30 in Singapore
+  workflow_dispatch:
+
+concurrency:
+  group: update-data
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    outputs:
+      # Set only once the new results are on the data branch.
+      published: ${{ steps.publish.outputs.published }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test -- scraper src/core
+      - name: Overlay data
+        run: |
+          npx tsx scripts/overlay-data.mjs
+          cp public/data/draws.json "$RUNNER_TEMP/before.json"
+      # A bad page writes nothing. Stale results are still written, so the exit
+      # status is kept and fails the job only after they have been saved.
+      - name: Scrape
+        id: scrape
+        run: |
+          status=0
+          npm run scrape || status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+      - name: Detect new results
+        id: detect
+        run: |
+          if cmp -s public/data/draws.json "$RUNNER_TEMP/before.json"; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save results on the data branch
+        id: publish
+        if: steps.detect.outputs.changed == 'true'
+        run: |
+          bash scripts/publish-data.sh
+          echo "published=true" >> "$GITHUB_OUTPUT"
+      - name: Fail if the scrape failed
+        if: steps.scrape.outputs.status != '0'
+        run: |
+          echo "::error::The scrape failed; see the Scrape step."
+          exit 1
+
+  deploy:
+    needs: update
+    # Also when the update job failed after saving new results.
+    if: ${{ !cancelled() && needs.update.outputs.published == 'true' }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
