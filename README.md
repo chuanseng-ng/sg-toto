@@ -79,3 +79,11 @@ good results in the meantime.
 GitHub can pause scheduled workflows in a public repository that has had no
 activity for 60 days. If that happens, re-enable *Update data* from the Actions
 tab.
+
+## License
+
+The code is released under the MIT License; see [LICENSE](LICENSE).
+
+The draw results in `public/data/draws.json` (and on the `data` branch) are
+published by Singapore Pools and are not covered by that license. This project
+is not affiliated with Singapore Pools.
